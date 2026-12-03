@@ -284,13 +284,15 @@ void runGeneralDistance(
     FAISS_ASSERT(outDistances.getSize(1) == k);
     FAISS_ASSERT(outIndices.getSize(1) == k);
 
-    // If we're querying against a 0 sized set, just return empty results
+    // If we're querying against a 0 sized set, just return empty results.
+    // kMaxDistance is the worst score for this metric: +FLT_MAX when
+    // minimizing, -FLT_MAX for similarity metrics such as Jaccard.
     if (centroids.numElements() == 0) {
         thrust::fill(
                 thrust::cuda::par.on(stream),
                 outDistances.data(),
                 outDistances.end(),
-                Limits<float>::getMax());
+                DistanceOp::kMaxDistance);
 
         thrust::fill(
                 thrust::cuda::par.on(stream),

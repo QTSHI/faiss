@@ -268,7 +268,11 @@ TEST(TestGpuIndexFlat, L2_Tiling) {
     }
 }
 
-TEST(TestGpuIndexFlat, QueryEmpty) {
+// Empty GPU flat search must use the same neutral score as CPU:
+// +FLT_MAX for minimization (L2, L1) and -FLT_MAX for similarity
+// metrics (inner product, Jaccard). L1 goes through the general
+// distance kernel; IP and L2 go through the GEMM kernels.
+void testQueryEmpty(faiss::MetricType metric) {
     faiss::gpu::StandardGpuResources res;
     res.noTempMemory();
 
@@ -277,26 +281,40 @@ TEST(TestGpuIndexFlat, QueryEmpty) {
     config.useFloat16 = false;
     config.use_cuvs = false;
     int dim = 128;
-    faiss::gpu::GpuIndexFlatL2 gpuIndex(&res, dim, config);
+    faiss::IndexFlat cpuIndex(dim, metric);
+    faiss::gpu::GpuIndexFlat gpuIndex(&res, dim, metric, config);
 
-    // Querying an empty index should not blow up, and just return
-    // (FLT_MAX, -1)
     int numQuery = 10;
     int k = 50;
     std::vector<float> queries(numQuery * dim, 1.0f);
 
-    std::vector<float> dist(numQuery * k, 0);
-    std::vector<faiss::idx_t> ind(numQuery * k);
+    std::vector<float> cpuDist(numQuery * k, 0);
+    std::vector<faiss::idx_t> cpuInd(numQuery * k, 0);
+    std::vector<float> gpuDist(numQuery * k, 0);
+    std::vector<faiss::idx_t> gpuInd(numQuery * k, 0);
 
-    gpuIndex.search(numQuery, queries.data(), k, dist.data(), ind.data());
+    cpuIndex.search(
+            numQuery, queries.data(), k, cpuDist.data(), cpuInd.data());
+    gpuIndex.search(
+            numQuery, queries.data(), k, gpuDist.data(), gpuInd.data());
 
-    for (auto d : dist) {
-        EXPECT_EQ(d, std::numeric_limits<float>::max());
+    const float expected = faiss::is_similarity_metric(metric)
+            ? std::numeric_limits<float>::lowest()
+            : std::numeric_limits<float>::max();
+
+    for (int i = 0; i < numQuery * k; ++i) {
+        EXPECT_EQ(cpuDist[i], expected) << "metric " << metric;
+        EXPECT_EQ(gpuDist[i], expected) << "metric " << metric;
+        EXPECT_EQ(cpuInd[i], -1) << "metric " << metric;
+        EXPECT_EQ(gpuInd[i], -1) << "metric " << metric;
     }
+}
 
-    for (auto i : ind) {
-        EXPECT_EQ(i, -1);
-    }
+TEST(TestGpuIndexFlat, QueryEmpty) {
+    testQueryEmpty(faiss::METRIC_L2);
+    testQueryEmpty(faiss::METRIC_L1);
+    testQueryEmpty(faiss::METRIC_INNER_PRODUCT);
+    testQueryEmpty(faiss::METRIC_Jaccard);
 }
 
 void testCopyFrom(bool use_cuvs) {

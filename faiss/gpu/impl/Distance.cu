@@ -56,13 +56,16 @@ void runAllPairwiseDistance(
     FAISS_ASSERT(outDistances.getSize(0) == numQueries);
     FAISS_ASSERT(outDistances.getSize(1) == numCentroids);
 
-    // If we're querying against a 0 sized set, just return empty results
+    // If we're querying against a 0 sized set, just return empty results.
+    // L2 is minimized (+FLT_MAX). Inner product is maximized, so the
+    // empty sentinel is -FLT_MAX, matching CMin::neutral() and the
+    // k-selection initializer used for a non-empty undersized index.
     if (centroids.numElements() == 0) {
         thrust::fill(
                 thrust::cuda::par.on(stream),
                 outDistances.data(),
                 outDistances.end(),
-                Limits<float>::getMax());
+                computeL2 ? Limits<float>::getMax() : Limits<float>::getMin());
 
         return;
     }
@@ -148,13 +151,16 @@ void runDistance(
     FAISS_ASSERT(outDistances.getSize(1) == k);
     FAISS_ASSERT(outIndices.getSize(1) == k);
 
-    // If we're querying against a 0 sized set, just return empty results
+    // If we're querying against a 0 sized set, just return empty results.
+    // L2 is minimized (+FLT_MAX). Inner product is maximized, so the
+    // empty sentinel is -FLT_MAX, matching CMin::neutral() and the
+    // k-selection initializer used for a non-empty undersized index.
     if (centroids.numElements() == 0) {
         thrust::fill(
                 thrust::cuda::par.on(stream),
                 outDistances.data(),
                 outDistances.end(),
-                Limits<float>::getMax());
+                computeL2 ? Limits<float>::getMax() : Limits<float>::getMin());
 
         thrust::fill(
                 thrust::cuda::par.on(stream),
